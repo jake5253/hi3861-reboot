@@ -1,7 +1,7 @@
 # hi3861-reboot: ask the Hi3861L to reset the T31 (see README.md)
 #
 # Camera build (static), e.g. with the Thingino toolchain:
-#   make CROSS_COMPILE=/home/j/Development/thingino_firmware_master/output/master/anran_c2_t31zl_mis2008_hi3861-3.10.14-uclibc/host/bin/mipsel-linux-
+#   make CROSS_COMPILE=<thingino output dir>/host/bin/mipsel-linux-
 # Host self-test:
 #   make test
 

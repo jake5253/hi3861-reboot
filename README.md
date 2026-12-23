@@ -44,7 +44,7 @@ It runs as the last shutdown action in `/etc/inittab`:
 
 ```
 ::shutdown:/bin/umount -a -r
-::shutdown:/app/bin/hi3861-reboot
+::shutdown:/usr/sbin/hi3861-reboot
 ```
 
 BusyBox init runs `::shutdown` actions **before** it sends SIGTERM/SIGKILL to all processes and calls `reboot(2)`. So when the request goes out, filesystems are already read-only and everything else is still intact. If the Hi3861L does not reset the T31, the tool exits and init finishes the normal reboot. That is the old behaviour: Wi-Fi is dead until the 180 s reset.
@@ -65,4 +65,8 @@ make CROSS_COMPILE=<toolchain>/bin/mipsel-linux-
 make test        # host self-test of the message bytes
 ```
 
-Install the static binary as `/app/bin/hi3861-reboot` in the `new2` app tree and add the `inittab` line above in the rootfs tree. Repack with the `pack.py`/`build.py` commands in HANDOFF section 14.
+On Thingino, the `hi3861-reboot` package installs it as `/usr/sbin/hi3861-reboot`, and the `wifi-hi3861l` package adds the `inittab` line.
+
+## License
+
+MIT; see `LICENSE`.
