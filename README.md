@@ -23,7 +23,15 @@ Sending that request by hand was tested on 2026-12-19 (n = 2). Each time the T31
 
 1. `sync()`.
 2. Opens a netlink socket, protocol 28. This is the Hichannel driver's user-message pass-through: the kernel forwards the payload unchanged to the Hi3861L as an HCC user message. The socket uses a kernel-assigned port id, so it never clashes with `hi3861d` (port 1100).
-3. Sends this 16-byte message:
+3. Sends the disconnect (command 0x09), then waits 300 ms:
+
+   ```
+   55 01 a7 00 00 00 08 00   outer: magic, type 1 = command, request id, 0, seq 0, length 8
+   55 11 09 00 00 00 08 00   inner: magic, checksum, command 0x09 = disconnect, 0, 0, 0, length 8
+   ```
+
+   While the chip runs its softAP (Thingino's setup portal), it ignores the reboot request. The disconnect stops the AP and leaves the chip in station mode, where the reboot request works. Both were tested on the camera on 2026-12-23. In station mode the disconnect only drops the link a moment before the reset.
+4. Sends the reboot request, 16 bytes:
 
    ```
    55 01 a6 00 00 00 08 00   outer: magic, type 1 = command, request id, 0, seq 0, length 8
@@ -31,10 +39,10 @@ Sending that request by hand was tested on 2026-12-19 (n = 2). Each time the T31
    ```
 
    The inner checksum is the low byte of the sum of inner bytes 2..len-1 (here 0x00 + 0x08). The Hi3861L computes it and reports it in its ack, but does not reject a wrong one (tested 2026-12-19). The tool computes it anyway to match the stock bytes exactly.
-4. Waits (default 5 s, `-t N`). When it works, the T31 is reset during this wait and the tool never returns.
-5. If no reset came, it prints a warning and exits 1.
+5. Waits (default 5 s, `-t N`). When it works, the T31 is reset during this wait and the tool never returns.
+6. If no reset came, it prints a warning and exits 1.
 
-`-T` checks the built message against the stock bytes. It runs on the build host (`make test`).
+`-T` checks both built messages against the stock bytes. It runs on the build host (`make test`).
 
 Never extend this tool to send command 0x68 (shutdown) or 0x03 (standby). Those ask the Hi3861L to cut the T31's power.
 

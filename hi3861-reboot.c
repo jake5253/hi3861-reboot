@@ -14,8 +14,13 @@
  *   which brings both sides back in step. This tool sends that same request.
  *
  * WHAT IT SENDS
- *   One user message through the kernel's Hichannel netlink pass-through
- *   (protocol 28), 16 bytes:
+ *   Two user messages through the kernel's Hichannel netlink pass-through
+ *   (protocol 28), 16 bytes each. First the disconnect (command 0x09):
+ *     55 01 a7 00 00 00 08 00 | 55 11 09 00 00 00 08 00
+ *   While the chip runs its softAP (Thingino's setup portal) it ignores the
+ *   reboot request; the disconnect stops the AP and puts the chip in station
+ *   mode, where the reboot request works (tested 2026-12-23). In station mode
+ *   it only drops the link a moment before the reset. Then the reboot request:
  *     outer header  55 01 <id> 00 00 00 08 00
  *                   magic, type 1 (command), request id, 0, seq 0, length 8
  *     inner header  55 <csum> 00 00 00 00 08 00
@@ -56,6 +61,8 @@
 #define MAGIC               0x55
 #define TYPE_COMMAND        1
 #define CMD_REBOOT          0x00    /* ppsapp: "send reboot cmd" */
+#define CMD_DISCONNECT      0x09    /* ppsapp FUN_00444404; also stops the softAP */
+#define DISCONNECT_ID       0xa7
 #define REQUEST_ID          0xa6    /* first command id stock uses */
 #define HDR_LEN             8
 #define MSG_LEN             (2 * HDR_LEN)
@@ -75,17 +82,23 @@ static uint8_t inner_checksum(const uint8_t *inner, size_t len)
     return (uint8_t)sum;
 }
 
-static void build_reboot_msg(uint8_t m[MSG_LEN])
+static const uint8_t expected_disconnect[MSG_LEN] = {
+    0x55, 0x01, 0xa7, 0x00, 0x00, 0x00, 0x08, 0x00,
+    0x55, 0x11, 0x09, 0x00, 0x00, 0x00, 0x08, 0x00,
+};
+
+/* A command with no data: outer type 1, request id, inner command byte. */
+static void build_msg(uint8_t m[MSG_LEN], uint8_t id, uint8_t cmd)
 {
     memset(m, 0, MSG_LEN);
     m[0] = MAGIC;
     m[1] = TYPE_COMMAND;
-    m[2] = REQUEST_ID;
+    m[2] = id;
     m[6] = HDR_LEN;                 /* outer length: bytes after the outer header */
 
     uint8_t *in = m + HDR_LEN;
     in[0] = MAGIC;
-    in[2] = CMD_REBOOT;
+    in[2] = cmd;
     in[6] = HDR_LEN;                /* inner length: includes the inner header */
     in[1] = inner_checksum(in, HDR_LEN);
 }
@@ -93,16 +106,27 @@ static void build_reboot_msg(uint8_t m[MSG_LEN])
 static int self_test(void)
 {
     uint8_t m[MSG_LEN];
-    build_reboot_msg(m);
-    int ok = memcmp(m, expected_msg, MSG_LEN) == 0;
-    printf("reboot message: ");
+    int bad = 0;
+
+    build_msg(m, DISCONNECT_ID, CMD_DISCONNECT);
+    int ok = memcmp(m, expected_disconnect, MSG_LEN) == 0;
+    bad |= !ok;
+    printf("disconnect message: ");
     for (int i = 0; i < MSG_LEN; i++)
         printf("%02x", m[i]);
     printf(" %s\n", ok ? "OK" : "MISMATCH");
-    return ok ? 0 : 1;
+
+    build_msg(m, REQUEST_ID, CMD_REBOOT);
+    ok = memcmp(m, expected_msg, MSG_LEN) == 0;
+    bad |= !ok;
+    printf("reboot message:     ");
+    for (int i = 0; i < MSG_LEN; i++)
+        printf("%02x", m[i]);
+    printf(" %s\n", ok ? "OK" : "MISMATCH");
+    return bad;
 }
 
-static int send_reboot_request(void)
+static int send_request(uint8_t id, uint8_t cmd)
 {
     int fd = socket(AF_NETLINK, SOCK_RAW, NL_PROTO_HICHANNEL);
     if (fd < 0) {
@@ -128,7 +152,7 @@ static int send_reboot_request(void)
     struct nlmsghdr *nh = (struct nlmsghdr *)buf;
     nh->nlmsg_len = NLMSG_LENGTH(MSG_LEN);
     nh->nlmsg_pid = local.nl_pid;
-    build_reboot_msg(NLMSG_DATA(nh));
+    build_msg(NLMSG_DATA(nh), id, cmd);
 
     struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };   /* nl_pid 0 = kernel */
     if (sendto(fd, buf, nh->nlmsg_len, 0, (struct sockaddr *)&kernel, sizeof kernel) < 0) {
@@ -156,7 +180,10 @@ int main(int argc, char **argv)
     }
 
     sync();
-    if (send_reboot_request() != 0)
+    /* A failed disconnect is no reason to skip the reboot request. */
+    if (send_request(DISCONNECT_ID, CMD_DISCONNECT) == 0)
+        usleep(300 * 1000);     /* the chip ACKs it in about 40 ms */
+    if (send_request(REQUEST_ID, CMD_REBOOT) != 0)
         return 1;
     fprintf(stderr, "hi3861-reboot: reboot request sent to Hi3861L\n");
 
